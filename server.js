@@ -115,7 +115,8 @@ async function handle(req, res) {
     }
 
     const transfer = transfers.createTransfer(request);
-    return sendJson(res, transfer.status === 'ACCEPTED' ? 201 : 422, transfer);
+    const created = transfer.status === 'ACCEPTED' || transfer.status === 'SCHEDULED';
+    return sendJson(res, created ? 201 : 422, transfer);
   }
 
   if (req.method === 'GET') return serveStatic(req, res, pathname);

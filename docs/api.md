@@ -1,6 +1,8 @@
 # Woodgrove Transfers API
 
-A small HTTP API on top of `src/transfer.js`. It has no dependencies.
+Use this dependency-free HTTP API to validate fictional transfers and inspect immediate or simulated scheduled results. It wraps `src/transfer.js`; no transfer is stored, no money moves, and nothing is executed later.
+
+To start the server, run:
 
 ```bash
 node server.js              # http://localhost:3000
@@ -8,6 +10,8 @@ PORT=8080 node server.js    # another port
 ```
 
 All responses are JSON (`application/json; charset=utf-8`), except the transfer console at `/`. Amounts are integer euro cents: `12500` is € 125,00.
+
+All fixed dates and timestamps in the examples assume that today is **2026-11-25 in UTC**. When trying a scheduled request on another day, choose a future date within 365 UTC calendar days.
 
 ## Endpoints
 
@@ -71,7 +75,19 @@ Creates a transfer from a JSON transfer request (at most 100 KB).
 | `beneficiaryName` | string | yes | Name of the beneficiary |
 | `amountCents` | integer | yes | Amount in cents, 1 to 2500000 (€ 25.000,00) |
 | `description` | string | no | At most 140 characters |
-| `instant` | boolean | no | Instant transfer (fee 0.1%, min € 0,20, max € 2,50) |
+| `instant` | boolean | no | Only literal `true` enables an Instant transfer (fee 0.1%, min € 0,20, max € 2,50) |
+| `executionDate` | string | no | A real calendar date in strict `YYYY-MM-DD` form, from UTC today through 365 UTC calendar days ahead, inclusive |
+
+The execution-date rules are:
+
+- Omit `executionDate` for an immediate transfer. A date equal to today in UTC also produces `ACCEPTED`, including with `instant: true`.
+- A date from tomorrow through exactly 365 UTC calendar days ahead produces `SCHEDULED` when the request is otherwise valid and Instant is off.
+- A past date, a date 366 or more days ahead, or an impossible date such as `2026-02-30` produces `INVALID_EXECUTION_DATE`. Whitespace, timestamps, empty strings, `null`, and non-string values also produce this error; they aren't treated as an omitted date.
+- A valid future date with `instant: true` produces `INSTANT_CANNOT_BE_SCHEDULED`. Choose today, omit the date, or turn off Instant.
+
+Validation errors accumulate, and any error makes the result `REJECTED`. Only `SCHEDULED` results include the date-only `executionDate`; omitted-date and today results retain the immediate response shape. Both `ACCEPTED` and `SCHEDULED` return HTTP `201`; neither status confirms payment or future execution.
+
+To create an immediate Instant transfer, send:
 
 ```bash
 curl -X POST http://localhost:3000/transfers \
@@ -97,11 +113,48 @@ curl -X POST http://localhost:3000/transfers \
 }
 ```
 
-`422 Unprocessable Entity` when the request is valid JSON but the transfer is rejected. The body is the same transfer object with `status: "REJECTED"` and every problem in `errors`:
+To simulate a standard transfer dated `2026-12-01`, assuming UTC today is `2026-11-25`, send:
+
+```bash
+curl -X POST http://localhost:3000/transfers \
+  -H "Content-Type: application/json" \
+  -d '{
+    "fromIban": "NL20WGBK0123456789",
+    "toIban": "FR7630006000011234567890189",
+    "beneficiaryName": "Claire Dubois",
+    "amountCents": 12500,
+    "description": "Scheduled demo",
+    "instant": false,
+    "executionDate": "2026-12-01"
+  }'
+```
+
+The response is `201 Created` with the selected date retained:
 
 ```json
 {
   "id": "TRF-20261125-0002",
+  "status": "SCHEDULED",
+  "errors": [],
+  "fromIban": "NL20WGBK0123456789",
+  "toIban": "FR7630006000011234567890189",
+  "beneficiaryName": "Claire Dubois",
+  "amountCents": 12500,
+  "description": "Scheduled demo",
+  "instant": false,
+  "feeCents": 0,
+  "createdAt": "2026-11-25T09:15:00.000Z",
+  "executionDate": "2026-12-01"
+}
+```
+
+`SCHEDULED` describes validated scheduling intent only. The API doesn't store the transfer or execute it later.
+
+`422 Unprocessable Entity` when the request is valid JSON but the transfer is rejected. The body is the same transfer object with `status: "REJECTED"` and every problem in `errors`:
+
+```json
+{
+  "id": "TRF-20261125-0003",
   "status": "REJECTED",
   "errors": [
     { "code": "SAME_ACCOUNT", "message": "You cannot transfer money to the account it comes from." },
@@ -136,6 +189,8 @@ HTTP errors have this shape:
 | `INVALID_AMOUNT` | transfer `errors` | 422 | `amountCents` is not a positive integer |
 | `AMOUNT_TOO_HIGH` | transfer `errors` | 422 | `amountCents` is above 2500000 (€ 25.000,00) |
 | `DESCRIPTION_TOO_LONG` | transfer `errors` | 422 | `description` is longer than 140 characters |
+| `INVALID_EXECUTION_DATE` | transfer `errors` | 422 | A supplied date isn't a strict real `YYYY-MM-DD` string in the inclusive UTC today-to-365-day window |
+| `INSTANT_CANNOT_BE_SCHEDULED` | transfer `errors` | 422 | A valid future date is combined with `instant: true` |
 | `INVALID_JSON` | `error` | 400 | The body of `POST /transfers` is not valid JSON |
 | `INVALID_REQUEST` | `error` | 400 | The IBAN in `GET /ibans/:iban` is not URL-encoded correctly |
 | `NOT_FOUND` | `error` | 404 | No such route or file |
@@ -161,12 +216,13 @@ sequenceDiagram
         S-->>C: 400 INVALID_JSON
     else Valid JSON
         S->>T: createTransfer(request)
-        T->>T: validateTransfer(request)
+        T->>T: validateTransfer(request, now)
+        T->>T: Check executionDate against UTC today through day 365
         T->>I: isValidIban, countryOf, isSepaCountry
         I-->>T: results
         T->>T: Calculate fee, log with masked IBANs
-        T-->>S: transfer (ACCEPTED or REJECTED)
-        alt ACCEPTED
+        T-->>S: transfer (ACCEPTED, SCHEDULED or REJECTED)
+        alt ACCEPTED or SCHEDULED
             S-->>C: 201 Created + transfer
         else REJECTED
             S-->>C: 422 Unprocessable Entity + transfer with errors
