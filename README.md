@@ -52,6 +52,18 @@ curl http://localhost:3000/ibans/NL91ABNA0417164300
 
 Set `PORT` to use another port.
 
+### Try Pay later
+
+Use these steps in either the standalone or server-served console to compare the three results. The console validates locally in your browser, without calling the HTTP API.
+
+1. Select **Claire · France**, leave **Execution date** blank, and select **Send transfer**. Confirm that the result is `ACCEPTED` and its JSON has no `executionDate`.
+2. Select **Pay later · tomorrow**, then **Send transfer**. This example calculates tomorrow from the current UTC day and turns off **Instant transfer**. Confirm that the result is `SCHEDULED` and shows the selected date under **Execution date (UTC)**.
+3. Turn on **Instant transfer** without changing the future date, then select **Send transfer**. Confirm that the result is `REJECTED` with `INSTANT_CANNOT_BE_SCHEDULED`. Both selections remain unchanged; turn off Instant or choose today to resolve the conflict.
+
+Dates use UTC, not your browser's local day. Today remains an immediate `ACCEPTED` transfer, including with Instant; tomorrow through 365 days ahead is `SCHEDULED`. Selecting an immediate example clears the date.
+
+Scheduling is simulated: nothing is persisted or executed later, and no money moves. For the HTTP request and response contract, see the [API documentation](docs/api.md).
+
 ## Project map
 
 ```text

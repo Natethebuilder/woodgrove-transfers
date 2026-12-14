@@ -15,6 +15,7 @@
     amount: $('amount'),
     description: $('description'),
     instant: $('instant'),
+    executionDate: $('executionDate'),
   };
 
   const EXAMPLES = {
@@ -34,7 +35,7 @@
   fields.fromIban.value = 'NL12WGBK0417164300';
 
   function readRequest() {
-    return {
+    const request = {
       fromIban: fields.fromIban.value,
       toIban: fields.toIban.value,
       beneficiaryName: fields.beneficiaryName.value,
@@ -42,6 +43,22 @@
       description: fields.description.value,
       instant: fields.instant.checked,
     };
+    if (fields.executionDate.value) request.executionDate = fields.executionDate.value;
+    return request;
+  }
+
+  function updateExecutionDateHint() {
+    const now = new Date();
+    const today = now.toISOString().slice(0, 10);
+    const hint = $('execution-date-hint');
+    const schedulingError = transfer.validateTransfer(readRequest(), now).errors.find((error) =>
+      error.code === 'INVALID_EXECUTION_DATE' || error.code === 'INSTANT_CANNOT_BE_SCHEDULED'
+    );
+    hint.className = `hint${schedulingError ? ' warn' : ''}`;
+    hint.textContent = schedulingError
+      ? schedulingError.message
+      : `Leave blank for an immediate transfer. Today is ${today} in UTC; choose today through 365 days ahead. Future dates simulate scheduling only.`;
+    updateFeeHint();
   }
 
   function updateIbanHint() {
@@ -69,8 +86,9 @@
 
   function updateFeeHint() {
     const fee = transfer.calculateFee(money.parseAmount(fields.amount.value), fields.instant.checked);
+    const futureDate = fields.executionDate.value > new Date().toISOString().slice(0, 10);
     $('fee-hint').textContent = fields.instant.checked
-      ? `Arrives within 10 seconds. Fee ${money.formatAmount(fee)}.`
+      ? `${futureDate ? 'Instant is not available for a future date.' : 'Arrives within 10 seconds.'} Fee ${money.formatAmount(fee)}.`
       : 'Standard transfers are free.';
   }
 
@@ -102,10 +120,11 @@
     $('result-empty').hidden = true;
     $('result-body').hidden = false;
 
-    const accepted = result.status === 'ACCEPTED';
+    const scheduled = result.status === 'SCHEDULED';
     const status = $('result-status');
     status.textContent = result.status;
-    status.className = `status ${accepted ? 'accepted' : 'rejected'}`;
+    status.className = `status ${result.status.toLowerCase()}`;
+    $('result-scheduling').hidden = !scheduled;
     $('result-id').textContent = result.id;
     $('result-amount').textContent = Number.isInteger(result.amountCents) ? money.formatAmount(result.amountCents) : '€ –';
 
@@ -121,7 +140,8 @@
     to.append(document.createElement('br'), el('span', iban.formatIban(result.toIban) || '–', 'mono'));
     addRow('From', iban.formatIban(result.fromIban), 'mono');
     addRow('Description', result.description || '–');
-    addRow('Speed', result.instant ? 'Instant' : 'Standard (next business day)');
+    if (scheduled) addRow('Execution date (UTC)', result.executionDate, 'mono');
+    addRow('Speed', scheduled ? 'Standard (simulated scheduling)' : result.instant ? 'Instant' : 'Standard (next business day)');
     addRow('Fee', money.formatAmount(result.feeCents));
     addRow('Created', new Date(result.createdAt).toLocaleString('en-GB'));
 
@@ -145,15 +165,25 @@
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    updateExecutionDateHint();
     render(transfer.createTransfer(readRequest()));
   });
 
   document.querySelectorAll('[data-example]').forEach((button) => {
     button.addEventListener('click', () => {
-      const example = EXAMPLES[button.dataset.example];
+      const scheduled = button.dataset.example === 'scheduled';
+      const example = EXAMPLES[scheduled ? 'claire' : button.dataset.example];
       Object.keys(example).forEach((name) => {
         fields[name].value = example[name];
       });
+      fields.executionDate.value = '';
+      if (scheduled) {
+        const tomorrow = new Date();
+        tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+        fields.executionDate.value = tomorrow.toISOString().slice(0, 10);
+        fields.instant.checked = false;
+      }
+      updateExecutionDateHint();
       updateIbanHint();
       updateAmountHint();
       updateDescriptionCount();
@@ -165,7 +195,9 @@
   fields.toIban.addEventListener('input', updatePayeeCheck);
   fields.beneficiaryName.addEventListener('input', updatePayeeCheck);
   fields.amount.addEventListener('input', updateAmountHint);
-  fields.instant.addEventListener('change', updateFeeHint);
-  updateFeeHint();
+  fields.instant.addEventListener('change', updateExecutionDateHint);
+  fields.executionDate.addEventListener('input', updateExecutionDateHint);
+  fields.executionDate.addEventListener('change', updateExecutionDateHint);
+  updateExecutionDateHint();
   fields.description.addEventListener('input', updateDescriptionCount);
 })();
