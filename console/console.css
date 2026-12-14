@@ -11,6 +11,8 @@
   --ok-bg: #e5f4ec;
   --bad: #b3261e;
   --bad-bg: #fdecea;
+  --scheduled: #725100;
+  --scheduled-bg: #fff4d6;
   --radius: 16px;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   color: var(--ink);
@@ -58,7 +60,7 @@ form { display: grid; gap: 16px; margin-top: 14px; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .field { display: grid; gap: 6px; }
 .label { font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; }
-.label em { font-style: normal; font-weight: 400; color: var(--muted); }
+.label em, .label .optional { font-style: normal; font-weight: 400; color: var(--muted); }
 .field input:not([type='checkbox']), .field select {
   width: 100%; border: 1px solid #cfd8d3; border-radius: 10px; padding: 11px 12px; background: #fff;
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -110,7 +112,12 @@ form { display: grid; gap: 16px; margin-top: 14px; }
 .result-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .status { font-size: 12px; font-weight: 700; letter-spacing: 0.6px; padding: 5px 10px; border-radius: 999px; }
 .status.accepted { background: var(--ok-bg); color: var(--ok); }
+.status.scheduled { background: var(--scheduled-bg); color: var(--scheduled); }
 .status.rejected { background: var(--bad-bg); color: var(--bad); }
+.scheduling-note {
+  margin: 0 0 16px; padding: 10px 12px; border-radius: 10px;
+  background: var(--scheduled-bg); color: var(--scheduled); font-size: 14px; line-height: 1.5;
+}
 .result-id { font-family: ui-monospace, 'SF Mono', Consolas, monospace; font-size: 13px; color: var(--muted); }
 .big-amount { font-size: 34px; font-weight: 700; margin: 16px 0 8px; font-variant-numeric: tabular-nums; }
 
