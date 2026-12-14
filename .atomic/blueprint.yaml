@@ -1,0 +1,13 @@
+initialize:
+  - name: Check the provided Node.js runtime (CI uses Node 24; minimum is 18)
+    run: node --version
+maintenance:
+  - name: Refresh the dependency-free npm lockfile environment
+    run: npm install --ignore-scripts
+knowledge:
+  - name: test
+    contents: 'Run NO_PROXY=localhost,127.0.0.1,::1,[::1] node tests/run.js. The loopback exclusion is required when the sandbox enables Node environment proxies; HTTP tests listen on an ephemeral localhost port. The runner also checks browser script registrations.'
+  - name: lint
+    contents: 'No lint script or linter dependencies are configured. Run git diff --check and node --check on changed JavaScript files.'
+  - name: build
+    contents: 'No compilation or bundling step. Run node server.js (PORT defaults to 3000), or open console/index.html and tests/index.html directly in a browser. The browser console calls the shared transfer module locally, not the HTTP API.'

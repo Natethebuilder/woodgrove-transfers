@@ -19,8 +19,17 @@
 
   let sequence = 0;
 
-  /** Check a transfer request. Returns { ok, errors } where each error is { code, message }. */
-  function validateTransfer(req) {
+  function executionDateOffset(request, now) {
+    if (!Object.prototype.hasOwnProperty.call(request, 'executionDate')) return undefined;
+    const value = request.executionDate;
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
+    const executionDay = Date.parse(`${value}T00:00:00.000Z`);
+    if (!Number.isFinite(executionDay) || new Date(executionDay).toISOString().slice(0, 10) !== value) return NaN;
+    const today = Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
+    return (executionDay - today) / 86400000;
+  }
+
+  function validateTransfer(req, now = new Date()) {
     const request = req || {};
     const errors = [];
     const fail = (code, message) => errors.push({ code, message });
@@ -53,17 +62,24 @@
       fail('DESCRIPTION_TOO_LONG', `The description can be at most ${maxDescriptionLength} characters.`);
     }
 
+    const daysAhead = executionDateOffset(request, now);
+    if (Number.isNaN(daysAhead) || daysAhead < 0 || daysAhead > 365) {
+      fail('INVALID_EXECUTION_DATE', 'Enter a real date in YYYY-MM-DD format from today through 365 days ahead, using UTC.');
+    } else if (daysAhead > 0 && request.instant === true) {
+      fail('INSTANT_CANNOT_BE_SCHEDULED', 'Instant transfers cannot be scheduled. Choose today or turn off Instant.');
+    }
+
     return { ok: errors.length === 0, errors };
   }
 
-  /** Validate a request and create a transfer with status ACCEPTED or REJECTED. */
   function createTransfer(req, now = new Date()) {
     const request = req || {};
-    const { ok, errors } = validateTransfer(request);
+    const { ok, errors } = validateTransfer(request, now);
+    const scheduled = ok && executionDateOffset(request, now) > 0;
 
     const transfer = {
       id: nextId(now),
-      status: ok ? 'ACCEPTED' : 'REJECTED',
+      status: ok ? (scheduled ? 'SCHEDULED' : 'ACCEPTED') : 'REJECTED',
       errors,
       fromIban: iban.normalizeIban(request.fromIban),
       toIban: iban.normalizeIban(request.toIban),
@@ -74,6 +90,8 @@
       feeCents: calculateFee(request.amountCents, request.instant === true),
       createdAt: now.toISOString(),
     };
+
+    if (scheduled) transfer.executionDate = request.executionDate;
 
     console.log(
       `[transfers] ${transfer.id} ${transfer.status}: ${iban.maskIban(transfer.fromIban)} -> ` +
