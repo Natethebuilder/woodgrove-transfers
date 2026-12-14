@@ -97,6 +97,168 @@ describe('transfer', () => {
     expect(transfer.errors.map((error) => error.code)).toEqual(['INVALID_AMOUNT']);
   });
 
+  describe('scheduled transfers (WGB-106)', () => {
+    const now = new Date('2026-11-25T09:15:00.000Z');
+
+    test('a valid future date creates a scheduled transfer using the supplied clock', () => {
+      const request = { ...validRequest(), executionDate: '2026-12-01' };
+      expect(validateTransfer(request, now)).toEqual({ ok: true, errors: [] });
+      const transfer = createTransfer(request, now);
+      expect(transfer.status).toBe('SCHEDULED');
+      expect(transfer.executionDate).toBe('2026-12-01');
+      expect(transfer.createdAt).toBe('2026-11-25T09:15:00.000Z');
+      expect(transfer.id).toMatch(/^TRF-20261125-\d{4}$/);
+      expect(transfer.feeCents).toBe(0);
+      expect(transfer.amountCents).toBe(12500);
+    });
+
+    test('omitting the date preserves immediate behavior and the result shape', () => {
+      const transfer = createTransfer(validRequest(), now);
+      expect(validateTransfer(validRequest(), now)).toEqual({ ok: true, errors: [] });
+      expect(transfer.status).toBe('ACCEPTED');
+      expect(Object.keys(transfer)).toEqual([
+        'id', 'status', 'errors', 'fromIban', 'toIban', 'beneficiaryName',
+        'amountCents', 'description', 'instant', 'feeCents', 'createdAt',
+      ]);
+    });
+
+    test('today is accepted, including with Instant and its unchanged fee', () => {
+      for (const instant of [false, true]) {
+        const request = { ...validRequest(), amountCents: 123456, executionDate: '2026-11-25', instant };
+        expect(validateTransfer(request, now)).toEqual({ ok: true, errors: [] });
+        const transfer = createTransfer(request, now);
+        expect(transfer.status).toBe('ACCEPTED');
+        expect(transfer.feeCents).toBe(instant ? 123 : 0);
+      }
+    });
+
+    for (const executionDate of ['2026-11-24', '2027-11-26', '2026-02-30']) {
+      test(`WGB-106 rejects ${executionDate}`, () => {
+        const request = { ...validRequest(), executionDate };
+        expect(validateTransfer(request, now).errors.map((error) => error.code)).toEqual(['INVALID_EXECUTION_DATE']);
+        expect(createTransfer(request, now).status).toBe('REJECTED');
+      });
+    }
+
+    test('a valid future date conflicts with literal Instant mode', () => {
+      const request = { ...validRequest(), executionDate: '2026-12-01', instant: true };
+      expect(validateTransfer(request, now).errors.map((error) => error.code)).toEqual(['INSTANT_CANNOT_BE_SCHEDULED']);
+      const transfer = createTransfer(request, now);
+      expect(transfer.status).toBe('REJECTED');
+      expect(transfer.errors[0].message).toContain('turn off Instant');
+    });
+
+    test('only literal true enables Instant for scheduling', () => {
+      for (const instant of ['true', 1, null]) {
+        const transfer = createTransfer({ ...validRequest(), executionDate: '2026-12-01', instant }, now);
+        expect(transfer.status).toBe('SCHEDULED');
+        expect(transfer.instant).toBe(false);
+        expect(transfer.feeCents).toBe(0);
+      }
+    });
+
+    for (const executionDate of ['2026-11-26', '2027-11-25']) {
+      test(`accepts scheduling at the inclusive boundary ${executionDate}`, () => {
+        const request = { ...validRequest(), executionDate };
+        expect(validateTransfer(request, now)).toEqual({ ok: true, errors: [] });
+        const transfer = createTransfer(request, now);
+        expect(transfer.status).toBe('SCHEDULED');
+        expect(transfer.executionDate).toBe(executionDate);
+      });
+    }
+
+    test('rejects malformed, empty and non-string date values rather than treating them as omitted', () => {
+      const invalidDates = [
+        '', ' ', ' 2026-12-01', '2026-12-01 ', '2026-12-01\n',
+        '2026-12-01T00:00:00.000Z', '2026-12-01Z', '2026-1-01', '26-12-01',
+        '2026/12/01', '2026-00-01', '2026-13-01', '2026-12-00', '2026-12-32',
+        '2026-11-31', null, undefined, true, false, 20261201, NaN,
+        new Date('2026-12-01T00:00:00.000Z'), ['2026-12-01'], {},
+      ];
+      for (const executionDate of invalidDates) {
+        const request = { ...validRequest(), executionDate };
+        const validation = validateTransfer(request, now);
+        expect(validation.ok).toBe(false);
+        expect(validation.errors.map((error) => error.code)).toEqual(['INVALID_EXECUTION_DATE']);
+        expect(validation.errors[0].message.length).toBeGreaterThan(10);
+        expect(createTransfer(request, now).status).toBe('REJECTED');
+      }
+    });
+
+    for (const [clock, executionDate, status] of [
+      ['2028-02-28T12:00:00.000Z', '2028-02-29', 'SCHEDULED'],
+      ['2027-02-28T12:00:00.000Z', '2027-02-29', 'REJECTED'],
+      ['2000-02-28T12:00:00.000Z', '2000-02-29', 'SCHEDULED'],
+      ['2100-02-28T12:00:00.000Z', '2100-02-29', 'REJECTED'],
+      ['2028-02-29T12:00:00.000Z', '2029-02-28', 'SCHEDULED'],
+      ['2028-02-29T12:00:00.000Z', '2029-03-01', 'REJECTED'],
+    ]) {
+      test(`leap-year calendar rules produce ${status} for ${executionDate} from ${clock}`, () => {
+        const request = { ...validRequest(), executionDate };
+        const fixedNow = new Date(clock);
+        const transfer = createTransfer(request, fixedNow);
+        expect(transfer.status).toBe(status);
+        expect(validateTransfer(request, fixedNow).errors.map((error) => error.code))
+          .toEqual(status === 'REJECTED' ? ['INVALID_EXECUTION_DATE'] : []);
+      });
+    }
+
+    for (const [clock, executionDate, status] of [
+      ['2026-11-24T23:59:59.999Z', '2026-11-25', 'SCHEDULED'],
+      ['2026-11-25T00:00:00.000Z', '2026-11-25', 'ACCEPTED'],
+      ['2026-11-26T00:00:00.000Z', '2026-11-25', 'REJECTED'],
+      ['2026-12-31T23:59:59.999Z', '2027-01-01', 'SCHEDULED'],
+      ['2027-01-01T00:00:00.000Z', '2026-12-31', 'REJECTED'],
+      ['2026-12-31T23:30:00-02:00', '2027-01-01', 'ACCEPTED'],
+      ['2027-01-01T00:30:00+02:00', '2027-01-01', 'SCHEDULED'],
+    ]) {
+      test(`UTC date boundaries produce ${status} for ${executionDate} at ${clock}`, () => {
+        const request = { ...validRequest(), executionDate };
+        const fixedNow = new Date(clock);
+        expect(createTransfer(request, fixedNow).status).toBe(status);
+        expect(validateTransfer(request, fixedNow).ok).toBe(status !== 'REJECTED');
+      });
+    }
+
+    test('a future date never hides other errors or makes an invalid transfer scheduled', () => {
+      const request = { ...validRequest(), executionDate: '2026-12-01', amountCents: 0 };
+      expect(validateTransfer(request, now).errors.map((error) => error.code)).toEqual(['INVALID_AMOUNT']);
+      expect(createTransfer(request, now).status).toBe('REJECTED');
+    });
+
+    test('scheduling errors accumulate with existing transfer errors', () => {
+      for (const [executionDate, schedulingCode] of [
+        ['2026-12-01', 'INSTANT_CANNOT_BE_SCHEDULED'],
+        ['2026-02-30', 'INVALID_EXECUTION_DATE'],
+      ]) {
+        const request = { ...validRequest(), executionDate, instant: true, amountCents: 0, beneficiaryName: '' };
+        const transfer = createTransfer(request, now);
+        expect(transfer.status).toBe('REJECTED');
+        expect(transfer.errors.map((error) => error.code))
+          .toEqual(['MISSING_BENEFICIARY_NAME', 'INVALID_AMOUNT', schedulingCode]);
+        expect(validateTransfer(request, now).errors).toEqual(transfer.errors);
+      }
+    });
+
+    test('scheduled results keep masked logging with no customer names', () => {
+      const logs = [];
+      const originalLog = console.log;
+      console.log = (line) => logs.push(line);
+      try {
+        createTransfer({ ...validRequest(), executionDate: '2026-12-01' }, now);
+      } finally {
+        console.log = originalLog;
+      }
+      const output = logs.join('\n');
+      expect(output).toContain('SCHEDULED');
+      expect(output).toContain('NL************6789');
+      expect(output).toContain('FR*********************0189');
+      expect(output).not.toContain('NL20WGBK0123456789');
+      expect(output).not.toContain('FR7630006000011234567890189');
+      expect(output).not.toContain('Claire Dubois');
+    });
+  });
+
   describe('instant fee (WGB-104)', () => {
     const feeFor = (amountCents, instant) => createTransfer({ ...validRequest(), amountCents, instant }).feeCents;
 
