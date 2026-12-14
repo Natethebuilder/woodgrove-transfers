@@ -9,5 +9,7 @@ knowledge:
     contents: 'Run NO_PROXY=localhost,127.0.0.1,::1,[::1] node tests/run.js. The loopback exclusion is required when the sandbox enables Node environment proxies; HTTP tests listen on an ephemeral localhost port. The runner also checks browser script registrations.'
   - name: lint
     contents: 'No lint script or linter dependencies are configured. Run git diff --check and node --check on changed JavaScript files.'
+  - name: browser-verification
+    contents: 'Exercise console/index.html directly and through node server.js in America/Los_Angeles and Pacific/Kiritimati; set TZ before launching each dedicated browser session. With agent-browser in this sandbox, use a short AGENT_BROWSER_SOCKET_DIR to avoid Unix socket path limits. Headless Chromium requires valid FONTCONFIG_PATH/fonts; missing fontconfig can crash the console renderer even when tests/index.html passes.'
   - name: build
     contents: 'No compilation or bundling step. Run node server.js (PORT defaults to 3000), or open console/index.html and tests/index.html directly in a browser. The browser console calls the shared transfer module locally, not the HTTP API.'
